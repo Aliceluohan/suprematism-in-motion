@@ -83,6 +83,7 @@
     const status = document.querySelector('[role=status]');
     const names = ['Black Square', 'Black Circle', 'Black Cross'];
     const reduced = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const artworkScale = new URLSearchParams(window.location.search).get('scale') === '75' ? .75 : 1;
     const TAU = 2 * Math.PI;
     // 俄罗斯博物馆 Ж-9472 作品图估读。坐标以画幅左上为原点，适配正方形展示。
     const circle = { x: .589, y: .404, radius: .382 };
@@ -271,7 +272,7 @@
       const compact = h <= 500;
       const titleGap = compact ? 9 : 26;
       const available = Math.max(1, controlsTop - titleGap - (compact ? 38 : 58));
-      scale = Math.max(1, Math.min(short * .66, available * .75, 416));
+      scale = Math.max(1, artworkScale * Math.min(short * .66, available * .75, 416));
       centerY = Math.min(h * .46, available * .54);
       caption.style.top = Math.round(centerY + scale / 2 + titleGap) + 'px';
       const count = Math.round(mobile ? clamp(1000 + (short - 320) * 2.2, 1000, 1400)
@@ -529,4 +530,3 @@
   </script>
 </body>
 </html>
-
