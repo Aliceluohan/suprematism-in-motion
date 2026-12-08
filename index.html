@@ -1,0 +1,507 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+  <meta name="theme-color" content="#0B0B0E">
+  <title>Suprematism in Motion</title>
+  <meta name="description" content="Three breathing forms after Kazimir Malevich.">
+  <style>
+    :root { color-scheme: dark; background: #0b0b0e; color: #f5f3ee; }
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    html, body { width: 100%; height: 100%; margin: 0; overflow: hidden; overscroll-behavior: none; }
+    body {
+      position: fixed; inset: 0; font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif;
+      touch-action: manipulation; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none;
+    }
+    main { position: relative; height: 100vh; height: 100dvh; overflow: hidden; }
+    canvas { display: block; width: 100%; height: 100%; touch-action: none; }
+    .caption {
+      position: absolute; left: 0; right: 0; height: 36px; margin: 0; pointer-events: none;
+      text-align: center; font: 400 18px/1.5 Georgia, "Times New Roman", serif;
+      font-size: clamp(17px, 4.5vw, 20px); letter-spacing: .075em; color: #ccc8be;
+    }
+    .caption span { position: absolute; left: 0; right: 0; opacity: 0; transition: opacity 220ms ease; }
+    .caption .visible { opacity: 1; transition-delay: 150ms; }
+    .controls {
+      position: absolute; left: 50%; transform: translateX(-50%);
+      bottom: 32px; bottom: calc(env(safe-area-inset-bottom, 0px) + clamp(22px, 6vh, 64px));
+      display: flex; flex-direction: column; align-items: center; gap: 16px;
+    }
+    .dots { display: flex; align-items: center; gap: 8px; height: 6px; }
+    .dots i { width: 5px; height: 5px; border-radius: 50%; background: #444446; }
+    .dots .current { background: #dedbd2; transform: scale(1.18); }
+    button {
+      appearance: none; -webkit-appearance: none; display: flex; align-items: center; justify-content: center;
+      gap: 14px; min-width: 222px; white-space: nowrap; min-height: 50px; padding: 0 24px; border-radius: 32px;
+      color: #eeeae2; background: rgba(255, 255, 255, 0.04); border: 1px solid rgba(245, 243, 238, 0.16); font-family: inherit; line-height: 1;
+      font-size: 15px; font-weight: 500; letter-spacing: .06em; cursor: pointer;
+      touch-action: manipulation; transition: transform 100ms ease, background-color 100ms ease;
+    }
+    button:active { transform: scale(.97); background: rgba(255, 255, 255, .095); }
+    button:focus-visible { outline: 2px solid #666; outline-offset: 5px; }
+    .arrow { width: 16px; height: 1.5px; background: currentColor; position: relative; }
+    .arrow::after {
+      content: ""; position: absolute; width: 7px; height: 7px; right: 0; top: 50%;
+      border-right: 1.5px solid; border-top: 1.5px solid; transform: translateY(-50%) rotate(45deg);
+    }
+    .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+    @media (max-height: 500px) {
+      .controls { gap: 8px; bottom: 8px; bottom: calc(env(safe-area-inset-bottom, 0px) + 8px); }
+      button { min-height: 48px; }
+    }
+    @media (prefers-reduced-motion: reduce) { button, .caption span { transition: none; } }
+  </style>
+</head>
+<body>
+  <main>
+    <canvas id="field" role="img" aria-label="Black Square on an ivory particle canvas">This work requires a browser with Canvas support.</canvas>
+    <h1 class="caption" aria-hidden="true"><span class="visible">Black Square</span><span>Black Circle</span><span>Black Cross</span></h1>
+    <div class="controls">
+      <div class="dots" aria-hidden="true"><i class="current"></i><i></i><i></i></div>
+      <button type="button"><span class="next-label">Next: Black Circle</span><span class="arrow" aria-hidden="true"></span></button>
+    </div>
+    <span class="sr" role="status" aria-live="polite" aria-atomic="true">Black Square, 1 of 3</span>
+  </main>
+  <script>
+  (() => {
+    'use strict';
+    const canvas = document.querySelector('#field');
+    const ctx = canvas.getContext('2d', { alpha: false });
+    const caption = document.querySelector('.caption');
+    const titles = caption.querySelectorAll('span');
+    const paper = [], ink = [];
+    const dustMap = [];
+    const backdrop = document.createElement('canvas');
+    let glow, blackCount, lastDraw = -1;
+    let lightBatch = new Float32Array(0), lightEnd = 0;
+    const contact = { x: 0, y: 0, down: false, released: -10000, id: null };
+    const controls = document.querySelector('.controls');
+    const button = controls.querySelector('button');
+    const nextLabel = button.querySelector('.next-label');
+    const dots = controls.querySelectorAll('i');
+    const status = document.querySelector('[role=status]');
+    const names = ['Black Square', 'Black Circle', 'Black Cross'];
+    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const TAU = 2 * Math.PI;
+    // 俄罗斯博物馆 Ж-9472 作品图估读。坐标以画幅左上为原点，适配正方形展示。
+    const circle = { x: .589, y: .404, radius: .382 };
+    const circleArea = Math.PI * circle.radius ** 2;
+    const circleGrain = [Math.sqrt((1 - circleArea) / .75), Math.sqrt(circleArea / .25)];
+    let circleMix = 0, startMix = 0;
+    const BURST = 0.40, GATHER = 0.94, DRAG = 6.8;
+    const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+    let width = 0, height = 0, centerY, scale, ratio, spriteSize;
+    let particles = [], targets = [], shape = 0, phase = 'idle', started = 0;
+    let frame = 0, resizeFrame = 0;
+    function seeded(seed) {
+      return () => {
+        seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+        return seed / 4294967296;
+      };
+    }
+
+    // 同一张遮罩分别采样墨色区域和白底。三幅画共享两类粒子的数量与身份。
+    function sample(kind, count) {
+      const side = 320, unit = side * .5;
+      const mask = document.createElement('canvas');
+      mask.width = mask.height = side;
+      const brush = mask.getContext('2d');
+      brush.translate(side / 2, side / 2);
+      brush.fillStyle = '#09090b';
+      if (kind === 0) {
+        brush.fillRect(-unit / 2, -unit / 2, unit, unit);
+      } else if (kind === 1) {
+        brush.beginPath();
+        brush.arc((circle.x - .5) * side, (circle.y - .5) * side, circle.radius * side, 0, TAU);
+        brush.fill();
+      } else {
+        const arm = unit / Math.sqrt(5);
+        brush.fillRect(-1.5 * arm, -arm / 2, 3 * arm, arm);
+        brush.fillRect(-arm / 2, -1.5 * arm, arm, 3 * arm);
+      }
+      const pixels = brush.getImageData(0, 0, side, side).data;
+      const lists = [[], []], totals = [0, 0];
+      for (let y = 0; y < side; y++) {
+        let left = side, right = -1;
+        for (let x = 0; x < side; x++) {
+          if (pixels[(y * side + x) * 4 + 3] >= 128) {
+            left = Math.min(left, x); right = x;
+          }
+        }
+        const dark = Math.max(0, right - left + 1);
+        const spans = [side - dark, dark];
+        for (let material = 0; material < 2; material++) {
+          if (!spans[material]) continue;
+          totals[material] += spans[material];
+          lists[material].push({ y, left, dark, span: spans[material], end: totals[material] });
+        }
+      }
+      const random = seeded(7408 + kind);
+      const points = [];
+      for (let material = 0; material < 2; material++) {
+        const n = material ? blackCount : count - blackCount;
+        const rows = lists[material], area = totals[material];
+        // 在方块或十字的直角处分带，避免跨越宽度突变时留下空洞。
+        const cuts = [0], cell = Math.sqrt(area / n);
+        for (let y = 1; y < rows.length; y++) {
+          if (Math.abs(rows[y].span - rows[y - 1].span) > cell * 3) cuts.push(y);
+        }
+        cuts.push(rows.length);
+        const bands = [];
+        for (let k = 1; k < cuts.length; k++) {
+          const start = cuts[k - 1], length = cuts[k] - start;
+          const amount = Math.max(1, Math.round(length / cell));
+          for (let j = 0; j < amount; j++) bands.push(start + Math.floor(j * length / amount));
+        }
+        bands.push(rows.length);
+        let assigned = 0;
+        for (let band = 0; band < bands.length - 1; band++) {
+          const first = bands[band], last = bands[band + 1] - 1;
+          const end = Math.round(n * rows[last].end / area);
+          const slots = end - assigned;
+          for (let j = 0; j < slots; j++) {
+            const row = rows[Math.round(first + (last - first) * (.12 + .76 * random()))];
+            let x = (j + .5 + (band % 2 ? .14 : -.14) + (random() - .5) * .52) * row.span / slots;
+            // 白色区域可能分成左右两段，跳过被黑色图形占据的像素。
+            if (material) x += row.left;
+            else if (x >= row.left) x += row.dark;
+            const gx = x / side - .5, gy = (row.y + .5) / side - .5;
+            // 邻近粒子共享一股缓慢经过的波，空间相位只在采样时计算。
+            const wave = 4.1 * gx - 3.2 * gy;
+            points.push([gx, gy, Math.cos(wave), Math.sin(wave)]);
+          }
+          assigned = end;
+        }
+      }
+      return points;
+    }
+
+    // 每种材质预烘焙多枚细颗粒贴图。光核、光晕和细微色温差均只生成一次。
+    function stamp(stops, texture, seed) {
+      const tile = document.createElement('canvas');
+      tile.width = tile.height = 56;
+      const g = tile.getContext('2d');
+      const gradient = g.createRadialGradient(28, 28, 0, 28, 28, 28);
+      for (const [at, color] of stops) gradient.addColorStop(at, color);
+      g.fillStyle = gradient;
+      g.fillRect(0, 0, 56, 56);
+      const random = seeded(seed);
+      for (let i = 0; i < texture; i++) {
+        const angle = random() * TAU, r = 11 * Math.sqrt(random());
+        g.fillStyle = i % 3 ? 'rgba(65,58,44,.19)' : 'rgba(255,255,247,.62)';
+        g.beginPath(); g.arc(28 + r * Math.cos(angle), 28 + r * Math.sin(angle), .5 + random(), 0, TAU); g.fill();
+      }
+      return tile;
+    }
+    // 每个运动粒子携带一枚烘焙的微粒簇；增加可见细节无需逐帧多画九次。
+    function grainCluster(core, seed) {
+      const tile = document.createElement('canvas');
+      tile.width = tile.height = 64;
+      const g = tile.getContext('2d'), random = seeded(seed);
+      g.translate(32, 32);
+      g.rotate(random() * TAU);
+      for (let row = -1; row <= 1; row++) {
+        for (let col = -1; col <= 1; col++) {
+          const x = (col + (random() - .5) * .64) * 10.6;
+          const y = (row + (random() - .5) * .64) * 10.6;
+          const size = 19 + random() * 7;
+          g.globalAlpha = .85 + .15 * random();
+          g.drawImage(core, x - size / 2, y - size / 2, size, size);
+        }
+      }
+      return tile;
+    }
+    function prepareLight() {
+      for (let i = 0; i < 6; i++) {
+        const tone = 217 + i * 6;
+        paper.push(grainCluster(stamp([[0,'#fffdf8'], [.14,'#f5f3ee'], [.29,'rgb('+tone+','+(tone-2)+','+(tone-8)+')'],
+          [.40,'rgba(236,231,216,.86)'], [.55,'rgba(237,231,215,.33)'],
+          [.75,'rgba(247,240,220,.055)'], [1,'rgba(247,240,220,0)']], 7, i + 951), 18931 + i * 2017));
+        ink.push(grainCluster(stamp([[0,i % 2 ? '#0d0d10' : '#09090b'], [.30,'#09090b'],
+          [.48,'rgba(12,12,15,.98)'], [.55,'rgba(16,16,19,.45)'], [.67,'rgba(14,14,17,0)'], [1,'transparent']], 0, i), 59167 + i * 4079));
+      }
+      glow = stamp([[0,'#fffef8'], [.12,'rgba(255,252,237,.94)'], [.30,'rgba(251,245,222,.45)'],
+        [.60,'rgba(251,242,214,.14)'], [1,'rgba(255,244,215,0)']], 0, 1);
+      const random = seeded(350);
+      for (let i = 0; i < 23; i++) dustMap.push([random(), random(), random() * TAU, .4 + random()]);
+    }
+
+    // 环境背光变化缓慢，按视口尺寸预绘低分辨率背景，逐帧只需复制一次。
+    function prepareBackdrop() {
+      backdrop.width = Math.max(1, Math.ceil(width / 4));
+      backdrop.height = Math.max(1, Math.ceil(height / 4));
+      const g = backdrop.getContext('2d', { alpha: false });
+      g.scale(backdrop.width / width, backdrop.height / height);
+      g.fillStyle = '#0b0b0e';
+      g.fillRect(0, 0, width, height);
+      const ambient = g.createRadialGradient(width / 2, centerY, 0, width / 2, centerY, scale * 1.19);
+      ambient.addColorStop(0, 'rgba(248,238,218,.054)');
+      ambient.addColorStop(.48, 'rgba(248,238,218,.031)');
+      ambient.addColorStop(1, 'rgba(248,238,218,0)');
+      g.fillStyle = ambient;
+      g.fillRect(0, 0, width, height);
+    }
+
+    function layout() {
+      const box = canvas.getBoundingClientRect();
+      const w = Math.max(1, box.width), h = Math.max(1, box.height);
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      if (w === width && h === height && dpr === ratio) return;
+      width = w; height = h; ratio = dpr;
+      canvas.width = Math.round(w * dpr); canvas.height = Math.round(h * dpr);
+      ctx.setTransform(canvas.width / w, 0, 0, canvas.height / h, 0, 0);
+      const short = Math.min(w, h);
+      const controlsTop = controls.getBoundingClientRect().top - box.top;
+      const compact = h <= 500;
+      const titleGap = compact ? 9 : 26;
+      const available = Math.max(1, controlsTop - titleGap - (compact ? 38 : 58));
+      scale = Math.max(1, Math.min(short * .66, available * .75, 416));
+      centerY = Math.min(h * .46, available * .54);
+      caption.style.top = Math.round(centerY + scale / 2 + titleGap) + 'px';
+      const mobile = short < 620 || window.matchMedia('(pointer: coarse)').matches;
+      const count = Math.round(mobile ? clamp(1000 + (short - 320) * 2.2, 1000, 1400)
+                                      : clamp(1800 + (short - 620) * .85, 1800, 2200));
+      spriteSize = 2.23 * scale / Math.sqrt(count);
+      prepareBackdrop();
+      contact.down = false; contact.id = null;
+      contact.released = -10000;
+      if (count !== particles.length) {
+        lightBatch = new Float32Array(count * 2 * 4);
+        blackCount = Math.round(count / 4);
+        targets = names.map((_, i) => sample(i, count));
+        const old = particles;
+        const random = seeded(1305);
+        const oldPaper = old.length ? old.filter(p => !p.dark).length : 0;
+        particles = Array.from({ length: count }, (_, i) => {
+          const angle = random() * TAU;
+          const [x, y] = targets[shape][i];
+          const white = count - blackCount, dark = i >= white;
+          const previous = dark ? oldPaper + Math.floor((i - white) * (old.length - oldPaper) / blackCount)
+                                : Math.floor(i * oldPaper / white);
+          const p = old.length ? old[previous] :
+            { x, y, vx: 0, vy: 0, sx: x, sy: y, dx: 0, dy: 0 };
+          return { ox: 0, oy: 0, light: 0, ...p, dark, tile: Math.floor(random() * 6),
+            scale: .90 + random() * .19, cos: Math.cos(angle), sin: Math.sin(angle) };
+        });
+      }
+      draw(performance.now());
+    }
+
+    // 坐标采用方块边长为单位。重排或打断时，保留当前的位置和速度。
+    function advance(now) {
+      const elapsed = Math.max(0, (now - started) / 1000);
+      const moving = phase !== 'idle' && !reduced.matches;
+      const bursting = moving && elapsed < BURST;
+      const gathering = moving && !bursting && elapsed < BURST + GATHER;
+      const decay = Math.exp(-DRAG * Math.min(BURST, elapsed));
+      const travel = (1 - decay) / DRAG;
+      const t = clamp((elapsed - BURST) / GATHER, 0, 1);
+      const ease = t * t * (3 - 2 * t);
+      const targetMix = shape === 1 ? 1 : 0;
+      circleMix = moving ? startMix + (targetMix - startMix) * ease : targetMix;
+      // Hermite 插值在段间继承散开速度，到目标时减速为零。
+      const carry = t * (1 - t) * (1 - t) * GATHER;
+      const easeRate = 6 * t * (1 - t) / GATHER;
+      const carryRate = (1 - t) * (1 - 3 * t);
+      const seconds = now * .001, motion = reduced.matches ? 0 : 1;
+      const rate = TAU / 4.8;
+      const swell = motion * .024 * Math.sin(seconds * rate);
+      const swellRate = motion * .024 * rate * Math.cos(seconds * rate);
+      const drift = motion * .29 / Math.sqrt(particles.length);
+      const orbitX = seconds * 1.67, orbitY = seconds * 1.31;
+      const xc = drift * Math.cos(orbitX), xs = drift * Math.sin(orbitX);
+      const yc = drift * Math.cos(orbitY), ys = drift * Math.sin(orbitY);
+      const wc = motion * .006 * Math.cos(seconds * .91);
+      const ws = motion * .006 * Math.sin(seconds * .91);
+      if (!bursting && !gathering) phase = 'idle';
+      for (let i = 0; i < particles.length; i++) {
+        const p = particles[i];
+        if (bursting) {
+          p.x = p.sx + p.dx * travel; p.y = p.sy + p.dy * travel;
+          p.vx = p.dx * decay; p.vy = p.dy * decay;
+          continue;
+        }
+        const goal = targets[shape][i];
+        const waveX = ws * goal[2] + wc * goal[3];
+        const waveY = wc * goal[2] - ws * goal[3];
+        const tx = goal[0] * (1 + swell) + waveX + xc * p.cos - xs * p.sin;
+        const ty = goal[1] * (1 + swell) + waveY + ys * p.cos + yc * p.sin;
+        const flowX = goal[0] * swellRate + .91 * waveY - 1.67 * (xs * p.cos + xc * p.sin);
+        const flowY = goal[1] * swellRate - .91 * waveX + 1.31 * (yc * p.cos - ys * p.sin);
+        if (gathering) {
+          const ex = p.sx + p.dx * travel, ey = p.sy + p.dy * travel;
+          p.x = ex + (tx - ex) * ease + p.dx * decay * carry;
+          p.y = ey + (ty - ey) * ease + p.dy * decay * carry;
+          p.vx = (tx - ex) * easeRate + p.dx * decay * carryRate + ease * flowX;
+          p.vy = (ty - ey) * easeRate + p.dy * decay * carryRate + ease * flowY;
+        } else {
+          p.x = tx; p.y = ty; p.vx = flowX; p.vy = flowY;
+        }
+      }
+    }
+
+    // 复用紧凑的光斑队列，每帧集中切换一次混合模式。
+    function queueLight(x, y, size, alpha) {
+      lightBatch[lightEnd++] = x - size / 2;
+      lightBatch[lightEnd++] = y - size / 2;
+      lightBatch[lightEnd++] = size;
+      lightBatch[lightEnd++] = alpha;
+    }
+
+    function draw(now) {
+      advance(now);
+      const dt = clamp((now - lastDraw) / 1000, .001, .05);
+      lastDraw = now;
+      const time = reduced.matches ? 0 : now * .00065;
+      const breathCos = Math.cos(time), breathSin = Math.sin(time);
+      ctx.globalAlpha = 1;
+      ctx.drawImage(backdrop, 0, 0, width, height);
+      lightEnd = 0;
+      const pulse = reduced.matches ? 0 : Math.sin(now * .001 * TAU / 4.8);
+      const slowCos = Math.cos(time * .63), slowSin = Math.sin(time * .63);
+      const touch = reduced.matches ? 0 : contact.down ? 1 : Math.exp(-Math.max(0, now - contact.released) / 125);
+      const reach = clamp(48 / scale, .12, .25);
+      const follow = 1 - Math.exp(-dt * 19);
+      // 圆扩大后白底更窄。按材质的采样面积平滑调整粒径以维持覆盖密度。
+      const paperSize = spriteSize * (1 + (circleGrain[0] - 1) * circleMix);
+      const inkSize = spriteSize * (1 + (circleGrain[1] - 1) * circleMix);
+      for (let i = 0; i < particles.length; i++) {
+        const p = particles[i];
+        let pushX = 0, pushY = 0, energy = 0;
+        if (touch > .003) {
+          const dx = p.x - contact.x, dy = p.y - contact.y, d2 = dx * dx + dy * dy;
+          if (d2 < reach * reach) {
+            const d = Math.sqrt(d2);
+            energy = touch * (1 - d / reach) ** 2;
+            const kick = reach * .45 * energy;
+            pushX = kick * (d > .0001 ? dx / d : p.cos);
+            pushY = kick * (d > .0001 ? dy / d : p.sin);
+          }
+        }
+        p.ox += (pushX - p.ox) * follow; p.oy += (pushY - p.oy) * follow;
+        p.light += (energy - p.light) * follow;
+        if (reduced.matches) { p.ox = 0; p.oy = 0; p.light = 0; }
+        const x = width / 2 + scale * (p.x + p.ox), y = centerY + scale * (p.y + p.oy);
+        const speed = Math.min(1, (Math.abs(p.vx) + Math.abs(p.vy)) * .68);
+        const size = (p.dark ? inkSize : paperSize) * p.scale;
+        const breath = p.tile % 2 ? breathCos * p.cos - breathSin * p.sin
+                                  : slowCos * p.cos - slowSin * p.sin;
+        ctx.globalAlpha = p.dark ? 1 : Math.min(1, .85 + .046 * pulse + .091 * breath + .018 * p.cos + .14 * speed);
+        ctx.drawImage((p.dark ? ink : paper)[p.tile], x - size / 2, y - size / 2, size, size);
+        if (!p.dark && speed > .09 && i % 3 === 0) {
+          queueLight(x - scale * p.vx * .024, y - scale * p.vy * .024, size * 1.27, .24 * speed);
+        }
+        if (p.light > .025 || (!p.dark && i % 4 === 0)) {
+          const shimmer = p.dark ? 0 : .034 + .012 * pulse + .022 * breath + speed * .13;
+          queueLight(x, y, size * (p.dark ? .81 : 1.58), Math.min(.48, shimmer + p.light * .49));
+        }
+      }
+
+      ctx.globalCompositeOperation = 'lighter';
+      for (const [u, v, phi, depth] of dustMap) {
+        const x = u * width + 7 * Math.sin(time * .23 + phi);
+        const y = v * height + 9 * Math.cos(time * .19 + phi);
+        ctx.globalAlpha = .15 + .09 * Math.sin(time * .5 + phi);
+        ctx.drawImage(glow, x, y, 2.9 * depth, 2.9 * depth);
+      }
+      for (let j = 0; j < lightEnd; j += 4) {
+        ctx.globalAlpha = lightBatch[j + 3];
+        const size = lightBatch[j + 2];
+        ctx.drawImage(glow, lightBatch[j], lightBatch[j + 1], size, size);
+      }
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.globalAlpha = 1;
+    }
+    function animate(now) {
+      frame = 0;
+      draw(now);
+      schedule();
+    }
+    function schedule() {
+      if (!frame && !document.hidden && !reduced.matches) frame = requestAnimationFrame(animate);
+    }
+
+    function next() {
+      const now = performance.now();
+      advance(now);
+      startMix = circleMix;
+      shape = (shape + 1) % names.length;
+      for (const p of particles) {
+        const dist = Math.hypot(p.x, p.y);
+        const angle = (dist > .015 ? Math.atan2(p.y, p.x) : Math.random() * TAU)
+                    + (Math.random() - .5) * 1.55;
+        // 剩余扩散空间限制冲量，避免连续点击将粒子反复推出画面。
+        const speed = (.40 + 1.58 * Math.random()) * clamp((.76 - dist) / .27, 0, 1);
+        p.sx = p.x; p.sy = p.y;
+        p.dx = Math.cos(angle) * speed + .20 * p.vx;
+        p.dy = Math.sin(angle) * speed + .20 * p.vy;
+      }
+      started = now; phase = 'moving';
+      dots.forEach((dot, i) => dot.classList.toggle('current', i === shape));
+      titles.forEach((title, i) => title.classList.toggle('visible', i === shape));
+      canvas.setAttribute('aria-label', names[shape] + ' on an ivory particle canvas');
+      status.textContent = names[shape] + ', ' + (shape + 1) + ' of 3';
+      nextLabel.textContent = 'Next: ' + names[(shape + 1) % names.length];
+      draw(now); schedule();
+    }
+    function relayout() {
+      if (resizeFrame) return;
+      resizeFrame = requestAnimationFrame(() => { resizeFrame = 0; layout(); });
+    }
+    function point(x, y) {
+      const box = canvas.getBoundingClientRect();
+      contact.x = (x - box.left - width / 2) / scale;
+      contact.y = (y - box.top - centerY) / scale;
+    }
+    function release() {
+      contact.down = false; contact.id = null; contact.released = performance.now();
+    }
+    if ('PointerEvent' in window) {
+      canvas.addEventListener('pointerdown', e => {
+        if (contact.down || e.button !== 0) return;
+        contact.id = e.pointerId; contact.down = true;
+        point(e.clientX, e.clientY);
+        if (canvas.setPointerCapture) canvas.setPointerCapture(e.pointerId);
+      });
+      canvas.addEventListener('pointermove', e => {
+        if (contact.down && e.pointerId === contact.id) point(e.clientX, e.clientY);
+      });
+      for (const event of ['pointerup','pointercancel','lostpointercapture']) {
+        canvas.addEventListener(event, e => { if (e.pointerId === contact.id) release(); });
+      }
+    } else {
+      function trackTouch(e) {
+        const t = e.touches[0];
+        if (t) { point(t.clientX, t.clientY); contact.down = true; }
+        else release();
+      }
+      for (const event of ['touchstart','touchmove','touchend','touchcancel']) {
+        canvas.addEventListener(event, trackTouch, { passive: true });
+      }
+    }
+    window.addEventListener('blur', release);
+    button.addEventListener('click', next);
+    window.addEventListener('keydown', e => {
+      if (e.code !== 'Space' && e.key !== ' ') return;
+      e.preventDefault();
+      if (!e.repeat) next();
+    });
+    window.addEventListener('resize', relayout);
+    window.addEventListener('orientationchange', relayout);
+    if (window.visualViewport) window.visualViewport.addEventListener('resize', relayout);
+    for (const event of ['gesturestart', 'gesturechange', 'touchmove']) {
+      document.addEventListener(event, e => e.preventDefault(), { passive: false });
+    }
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) { cancelAnimationFrame(frame); frame = 0; }
+      else { draw(performance.now()); schedule(); }
+    });
+    function motionChanged() { draw(performance.now()); schedule(); }
+    if (reduced.addEventListener) reduced.addEventListener('change', motionChanged);
+    else reduced.addListener(motionChanged);
+    prepareLight(); layout(); schedule();
+  })();
+  </script>
+</body>
+</html>
